@@ -1,6 +1,6 @@
 Change Log
 
-== Redbird 0.8.0 (v2026, Summer Tanager), Qianqian Fang <q.fang at neu.edu> ==
+== Redbird 0.6.0 (v2026, Summer Tanager), Qianqian Fang <q.fang at neu.edu> ==
 
  2026-10-25 [e5eac72] [doc] README: MC forward fields, mex availability, make oct
  2026-10-22 [46ec2e0] [doc] list the TV, binning and coupling Jacobian functions in the README, fix typos

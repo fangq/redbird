@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15-intel, macos-14, windows-2022]
+        os: [ubuntu-22.04, macos-15-intel, macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout redbird
@@ -63,15 +63,15 @@ jobs:
           git clone --depth 1 https://github.com/fangq/iso2mesh.git iso2mesh
           git clone --depth 1 https://github.com/fangq/jsonlab.git jsonlab
       - name: Set up MATLAB
-        if: ${{ matrix.os != 'macos-14' }}
+        if: ${{ matrix.os != 'macos-15' }}
         uses: matlab-actions/setup-matlab@v2
         with:
           release: R2022a
-      # macos-14 is Apple silicon: R2022a only runs there as Intel code under
+      # macos-15 is Apple silicon: R2022a only runs there as Intel code under
       # Rosetta 2, which gave intermittent bogus "invalid index" errors; R2023b
       # is the first native (maca64) release
       - name: Set up MATLAB (Apple silicon)
-        if: ${{ matrix.os == 'macos-14' }}
+        if: ${{ matrix.os == 'macos-15' }}
         uses: matlab-actions/setup-matlab@v2
         with:
           release: R2023b

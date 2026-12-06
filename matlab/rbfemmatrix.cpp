@@ -787,8 +787,28 @@ void mesh_clear(tetmesh* mesh) {
  * (see rbmultispectral.m, ishelmholtz branch).  Jd is meaningful only
  * for DOT and should be ignored in MWT mode.
  */
+/*
+ * the nodal mua kernel of an element for one pair: the derivative of the data
+ * for a nodal mua that the forward model interpolates linearly,
+ * -sum_ij phi_s(i) phi_d(j) int N_i N_j N_k, int N_i N_j N_k = V/120 (1 + d_ij +
+ * d_ik + d_jk + 2 d_ij d_jk); that is jelem/6 - V/120 (4 dg[k] + the od of the
+ * node pairs that contain k), where jelem is the element kernel, dg[k] the
+ * product of the two fields at node k and od[p] the symmetric product of a node
+ * pair (both the real, or both the imaginary, parts)
+ */
+static inline void rb_nodalmuakernel(const double dg[4], const double od[6], double jelem, double vol, double kn[4]) {
+    double w = -vol / 120.0;
+
+    jelem /= 6.0;
+    kn[0] = jelem + w * (4.0 * dg[0] + od[0] + od[1] + od[2]);
+    kn[1] = jelem + w * (4.0 * dg[1] + od[0] + od[3] + od[4]);
+    kn[2] = jelem + w * (4.0 * dg[2] + od[1] + od[3] + od[5]);
+    kn[3] = jelem + w * (4.0 * dg[3] + od[2] + od[4] + od[5]);
+}
+
 void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
     int t, sd, sid, rid, i, j;
+    double kn[4];
     int pairs[3][10] = {{0, 0, 0, 1, 1, 2}, {1, 2, 3, 2, 3, 3}, {1, 2, 3, 5, 6, 8}}; //pairs[0]<->[1], local node pairs, [3] pos in deldotdel
     int inode[4] = {0, 4, 7, 9}; // position in deldotdel for diagonal
 
@@ -816,7 +836,7 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
 
         // first calculate real-part of Jmua and Jd
         for (sd = 0; sd < jac->nsd; sd++) { // loop over sd pairs
-            double jdr = 0.0, jmuar = 0.0, dtemp;
+            double jdr = 0.0, jmuar = 0.0, dtemp, dg[4], od[6];
             sid = (int)jac->sd[sd] - 1;
             rid = (int)jac->sd[sd + jac->nsd] - 1;
 
@@ -828,6 +848,7 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
                     dtemp -= jac->Phii[sid * mesh->nn + ee[i]] * jac->Phii[rid * mesh->nn + ee[i]];
                 }
 
+                dg[i] = dtemp;
                 jmuar += dtemp;
                 jdr += jac->deldotdel[inode[i] * mesh->ne + t] * dtemp;
             }
@@ -841,6 +862,7 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
                     dtemp -= jac->Phii[sid * mesh->nn + ee[pairs[0][i]]] * jac->Phii[rid * mesh->nn + ee[pairs[1][i]]] +
                              jac->Phii[rid * mesh->nn + ee[pairs[0][i]]] * jac->Phii[sid * mesh->nn + ee[pairs[1][i]]];
 
+                od[i] = dtemp;
                 jmuar += dtemp * 0.5;
                 jdr += jac->deldotdel[pairs[2][i] * mesh->ne + t] * dtemp;
             }
@@ -848,8 +870,11 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
             jmuar *= -0.1;
             jdr = -jdr;
 
+            if ((jac->nn && jac->nn < mesh->nn) || jac->isnodal) {
+                rb_nodalmuakernel(dg, od, jmuar * mesh->evol[t], mesh->evol[t], kn);
+            }
+
             if (jac->nn && jac->nn < mesh->nn) {
-                jmuar *= 0.25 * mesh->evol[t];
 
                 for (i = 0; i < 4; i++) {
                     int eid = (int)(jac->elemid[ee[i]] - 0.5);
@@ -859,12 +884,12 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
                     }
 
                     for (j = 0; j < 4; j++) {
-                        jac->Jmuar[(int)(jac->relem[j * jac->ne + eid] - 0.5)*jac->nsd + sd] += jmuar * jac->elembary[j * mesh->nn + ee[i]];
+                        jac->Jmuar[(int)(jac->relem[j * jac->ne + eid] - 0.5)*jac->nsd + sd] += kn[i] * jac->elembary[j * mesh->nn + ee[i]];
                     }
                 }
             } else if (jac->isnodal) {
                 for (i = 0; i < 4; i++) {
-                    jac->Jmuar[ee[i]*jac->nsd + sd] += jmuar * 0.25 * mesh->evol[t];
+                    jac->Jmuar[ee[i]*jac->nsd + sd] += kn[i];
                 }
             } else { // element-based jacobian
                 jac->Jmuar[t * jac->nsd + sd] += jmuar * mesh->evol[t];
@@ -903,7 +928,7 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
 
             // first calculate real-part of Jmua and Jd
             for (sd = 0; sd < jac->nsd; sd++) { // loop over sd pairs
-                double jdi = 0.0, jmuai = 0.0, dtemp;
+                double jdi = 0.0, jmuai = 0.0, dtemp, dg[4], od[6];
                 sid = (int)jac->sd[sd] - 1;
                 rid = (int)jac->sd[sd + jac->nsd] - 1;
 
@@ -915,6 +940,7 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
                         dtemp += jac->Phii[sid * mesh->nn + ee[i]] * jac->Phir[rid * mesh->nn + ee[i]];
                     }
 
+                    dg[i] = dtemp;
                     jmuai += dtemp;
                     jdi += jac->deldotdel[inode[i] * mesh->ne + t] * dtemp;
                 }
@@ -928,6 +954,7 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
                         dtemp += jac->Phii[sid * mesh->nn + ee[pairs[0][i]]] * jac->Phir[rid * mesh->nn + ee[pairs[1][i]]] +
                                  jac->Phii[rid * mesh->nn + ee[pairs[0][i]]] * jac->Phir[sid * mesh->nn + ee[pairs[1][i]]];
 
+                    od[i] = dtemp;
                     jmuai += dtemp * 0.5;
                     jdi += jac->deldotdel[pairs[2][i] * mesh->ne + t] * dtemp;
                 }
@@ -935,8 +962,11 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
                 jmuai *= -0.1;
                 jdi = -jdi;
 
+                if ((jac->nn && jac->nn < mesh->nn) || jac->isnodal) {
+                    rb_nodalmuakernel(dg, od, jmuai * mesh->evol[t], mesh->evol[t], kn);
+                }
+
                 if (jac->nn && jac->nn < mesh->nn) {
-                    jmuai *= 0.25 * mesh->evol[t];
 
                     for (i = 0; i < 4; i++) {
                         int eid = (int)(jac->elemid[ee[i]] - 0.5);
@@ -946,12 +976,12 @@ void rb_femjacobian(Config* cfg, tetmesh* mesh, Jacobian* jac) {
                         }
 
                         for (j = 0; j < 4; j++) {
-                            jac->Jmuai[(int)(jac->relem[j * jac->ne + eid] - 0.5)*jac->nsd + sd] += jmuai * jac->elembary[j * mesh->nn + ee[i]];
+                            jac->Jmuai[(int)(jac->relem[j * jac->ne + eid] - 0.5)*jac->nsd + sd] += kn[i] * jac->elembary[j * mesh->nn + ee[i]];
                         }
                     }
                 } else if (jac->isnodal) { // nodal-based Jacobian
                     for (i = 0; i < 4; i++) {
-                        jac->Jmuai[ee[i]*jac->nsd + sd] += jmuai * 0.25 * mesh->evol[t];
+                        jac->Jmuai[ee[i]*jac->nsd + sd] += kn[i];
                     }
                 } else { // element-based jacobian
                     jac->Jmuai[t * jac->nsd + sd] += jmuai * mesh->evol[t];

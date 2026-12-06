@@ -602,6 +602,28 @@ test_redbird('rbjac Jmua_elem is non-positive', ...
 test_redbird('rbjac Jmua_node not all zero', ...
              @(x) any(x(:) < -1e-9), true, Jmua_n);
 
+% ---- rbjac: the nodal Jmua against finite differences (node-based mua) ----
+% the forward model interpolates a nodal mua linearly in each element; raising
+% mua at the nodes near the center must change the data as the Jacobian says
+cfgn = rmfield(cfg, intersect(fieldnames(cfg), {'seg', 'reff', 'musp0', 'deldotdel', 'rows', 'cols', 'idxcount', 'idxsum'}));
+cfgn.prop = repmat(cfg.prop(2, :), size(cfg.node, 1), 1);
+cfgn.omega = 2 * pi * 1e8;
+cfgn = rbmeshprep(cfgn);
+sdn = rbsdmap(cfgn);
+[d0, phin] = rbrunforward(cfgn);
+Jn = rbjac(sdn, phin, cfgn.deldotdel, cfgn.elem, cfgn.evol);
+[~, order] = sort(sum((cfgn.node - repmat(mean(cfgn.node), size(cfgn.node, 1), 1)).^2, 2));
+ball = order(1:8);
+cfgp = cfgn;
+cfgp.prop(ball, 1) = cfgp.prop(ball, 1) + 1e-5;
+d1 = rbrunforward(cfgp);
+sdn = sdn(sdn(:, 3) == 1, :);
+nsrc = size(cfgn.srcpos, 1);
+dy = (d1(sub2ind(size(d1), sdn(:, 2) - nsrc, sdn(:, 1))) - d0(sub2ind(size(d0), sdn(:, 2) - nsrc, sdn(:, 1))));
+pred = sum(Jn(:, ball), 2) * 1e-5;
+test_redbird('rbjac Jmua_node matches finite differences (3%)', ...
+             @(e) e < 0.03, true, max(abs(pred(:) - dy(:))) / max(abs(dy(:))));
+
 % =========================================================================
 function test_solver()
 

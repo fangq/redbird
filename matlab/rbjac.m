@@ -15,7 +15,10 @@ function [Jmua_n, Jmua_e, Jd_n, Jd_e] = rbjac(sd, phi, deldotdel, felem, evol, v
 %     iselem (optional): 1 if elem-based Jacobian; 0 (default) if is nodal-based
 %
 % output:
-%     Jmua_n: the nodal Jacobian for absorption coeff. mua
+%     Jmua_n: the nodal Jacobian for absorption coeff. mua: the derivative for a
+%             nodal mua that the forward model interpolates linearly in each
+%             element, -sum_e sum_ij phi_s(i) phi_d(j) int_e N_i N_j N_k, where
+%             int_e N_i N_j N_k = V/120 (1 + d_ij + d_ik + d_jk + 2 d_ij d_jk)
 %     Jmua_e: the element-wise Jacobian for absorption coeff. mua
 %     Jd_n: (optional) the nodal Jacobian for diffusion coeff D
 %     Jd_e: (optional) the element-wise Jacobian for diffusion coeff D
@@ -84,6 +87,13 @@ idx = [1 1 1 2 2 3 2 3 4 3 4 4
        2 3 4 3 4 4 1 1 1 2 2 3
        2 3 4 6 7 9 2 3 4 6 7 9];
 
+% the nodal mua kernel: per element -V/120 (Ss Sd + sum(ps pd) + ps_k Sd + pd_k Ss +
+% 2 ps_k pd_k), where -V/120 (Ss Sd + sum(ps pd)) = Jmua_elem/6; summed over the
+% elements of node k: sum(Jmua_elem)/6 - (ps_k (G pd)_k + pd_k (G ps)_k +
+% 2 ps_k pd_k v_k)/120, G(k,j) = the volume of the elements holding nodes k and j,
+% v_k = the volume of the elements of node k
+G = [];
+
 for waveid = wavelengths
     wv = waveid{1};
     if (isa(sd, 'containers.Map'))
@@ -121,7 +131,21 @@ for waveid = wavelengths
                 end
             end
         end
-        Jmua_node = Jmua_node * 0.25;
+        nn = size(phiwv, 1);
+        if (isempty(G) || size(G, 1) ~= nn)
+            G = sparse(double(felem(:, repmat(1:4, 1, 4))), double(felem(:, kron(1:4, ones(1, 4)))), ...
+                       repmat(evol(:), 1, 16), nn, nn);
+            vnode = full(sum(G, 2)) / 4;
+        end
+        Gphi = G * phiwv;
+        blk = max(1, floor(4e6 / nn));
+        for b0 = 1:blk:size(sdmd, 1)
+            cols = b0:min(size(sdmd, 1), b0 + blk - 1);
+            ps = phiwv(:, sdmd(cols, 1));
+            pd = phiwv(:, sdmd(cols, 2));
+            Jmua_node(cols, :) = Jmua_node(cols, :) / 6 - ...
+                ((ps .* Gphi(:, sdmd(cols, 2)) + pd .* Gphi(:, sdmd(cols, 1)) + 2 * (ps .* pd) .* vnode) / 120).';
+        end
         Jmua_n(md).J(wv) = Jmua_node;
         Jmua_e(md).J(wv) = Jmua_elem;
         if (nargout > 2)

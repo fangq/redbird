@@ -41,16 +41,32 @@ jobs:
         with:
           name: redbird-package
           path: packages/redbird-github-latest.zip
+      # Upload with an SFTP-only account bound to the upload folder (no shell, so no
+      # mkdir over ssh); logs in with MCX_SERVER_SSH_KEY if set, else MCX_SERVER_PASSWORD.
+      # The host key is pinned: MCX_SERVER_KNOWN_HOSTS = ssh-keyscan output for the server
+      # Needs MCX_SERVER, MCX_SERVER_USER and MCX_CI_PATH, the same as the mcx and mmc repositories
       - name: Copy package to server
-        # needs the MCX_SERVER, MCX_SERVER_USER, MCX_SERVER_SSH_KEY and MCX_CI_PATH
-        # secrets, the same as the mcx and mmc repositories
-        if: ${{ env.HAS_SERVER == 'true' && github.repository_owner == 'fangq' && github.event_name != 'pull_request' }}
+        if: ${{ github.repository_owner == 'fangq' && github.event_name != 'pull_request' }}
+        shell: bash
         env:
-          HAS_SERVER: ${{ secrets.MCX_SERVER_SSH_KEY != '' }}
-        uses: wlixcc/SFTP-Deploy-Action@v1.2.4
-        with:
-          server: ${{ secrets.MCX_SERVER }}
-          username: ${{ secrets.MCX_SERVER_USER }}
-          ssh_private_key: ${{ secrets.MCX_SERVER_SSH_KEY }}
-          local_path: "packages/*"
-          remote_path: ${{ secrets.MCX_CI_PATH }}
+          SSH_KEY: ${{ secrets.MCX_SERVER_SSH_KEY }}
+          SSHPASS: ${{ secrets.MCX_SERVER_PASSWORD }}
+          KNOWN_HOSTS: ${{ secrets.MCX_SERVER_KNOWN_HOSTS }}
+          SERVER: ${{ secrets.MCX_SERVER }}
+          SERVER_USER: ${{ secrets.MCX_SERVER_USER }}
+          REMOTE_PATH: ${{ secrets.MCX_CI_PATH }}
+        run: |
+          # skipped without the server secrets (a step can not test them in its own if:)
+          if [ -z "$SERVER" ] || [ -z "$SSH_KEY$SSHPASS" ]; then echo "no server secrets, not uploading"; exit 0; fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          opts=(-b - -o StrictHostKeyChecking=yes)
+          if [ -n "$SSH_KEY" ]; then
+            printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+            sftp=(sftp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes "${opts[@]}")
+          else
+            command -v sshpass >/dev/null || sudo apt-get install -y -qq sshpass
+            sftp=(sshpass -e sftp -o BatchMode=no -o PubkeyAuthentication=no "${opts[@]}")
+          fi
+          printf 'put packages/* %s/\n' "$REMOTE_PATH" | "${sftp[@]}" "$SERVER_USER@$SERVER"
+          rm -f ~/.ssh/id_deploy
